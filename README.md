@@ -611,19 +611,20 @@ console.log(cardDataList[0].betsBlocks[0].items);
 
 ## `toPrice` 函數
 
-`toPrice` 函數的主要功能是將一個代表賠率的字串（後端傳來的標準小數賠率Ratio）轉換為指定 `PriceType` 的賠率字串，以便在前端顯示。
+`toPrice` 函數的主要功能是將一個代表賠率的字串（後端傳來的標準小數賠率 Ratio）轉換為指定 `PriceType` 的賠率字串，並進行標準的 UI 格式化，以便直接呈現於前端畫面。
 
 ### 函數簽名
 
 ```typescript
-import { PriceType, toPrice } from "ninesport-js-utils/price";
+import { PriceType, toPrice, ToPriceOptions } from "ninesport-js-utils/price";
 
 /**
  * @param valueString The ratio string to convert, 這個就是後端收到的Ratio(string).
  * @param priceType The type of price to convert to, 指定前端要顯示的PriceType.
+ * @param options 進階格式化選項（可選）.
  * @returns The formatted Price string.
  */
-function toPrice(valueString: string, priceType: PriceType): string;
+function toPrice(valueString: string, priceType: PriceType, options?: ToPriceOptions): string;
 ```
 
 ### 參數說明
@@ -634,6 +635,20 @@ function toPrice(valueString: string, priceType: PriceType): string;
 
 2.  `priceType` (PriceType):
     *   這是一個枚舉型別，用於指定要將輸入的 `valueString` 轉換成的目標賠率格式。
+
+3.  `options` (`ToPriceOptions`, 可選):
+    *   `maxDecimalPlaces` (`number`, 預設 `2`): 最多小數位數（適用於 `DECIMAL` / `HK` / `MALAY` / `INDO`）。
+    *   `minDecimalPlaces` (`number`, 預設 `2`): 最少小數位數（補尾零用，例如 `1.5` 顯示為 `"1.50"`）。若大於 `maxDecimalPlaces` 會自動以 `maxDecimalPlaces` 為準。
+    *   `roundingMode` (`Decimal.Rounding`, 預設 `Decimal.ROUND_DOWN`): 進位方式，預設無條件捨去（向零截斷）。
+    *   `nonPositiveOddsStrategy` (`"fallback-decimal" | "placeholder"`, 預設 `"fallback-decimal"`): 當 `ratio <= 1`（如退款 `1`、半輸 `0.5`、全輸 `0`）時的處理方式。預設 fallback 為格式化後的歐洲盤 Decimal；設為 `"placeholder"` 時則回傳 `placeholder`。
+    *   `placeholder` (`string`, 預設 `"-"`): 非法輸入或 `placeholder` 策略下的顯示字串。
+    *   `maxFractionalDenominator` (`number`, 預設 `100`): 英式盤（`FRACTIONAL`）使用連分數最簡近似時的最大分母上限。
+
+### 預設格式化規則
+
+*   **歐洲盤 / 香港盤 / 馬來盤 / 印尼盤**：固定顯示 2 位小數，預設無條件捨去（`Decimal.ROUND_DOWN`），並補齊尾零（例如 `1.5` → `"1.50"`），同時將 `"-0"` 正規化為 `"0"`（或 `"0.00"`）。
+*   **美金盤（`MONEY_LINE`）**：依 `roundingMode` 取整數，正數（`ratio >= 2`）必帶 `+` 號（如 `"+115"`），負數帶 `-` 號（如 `"-147"`）。
+*   **英式盤（`FRACTIONAL`）**：一律使用連分數最簡近似演算法轉為最簡正分數（預設最大分母 `100`，如 `"1/2"`、`"17/25"`、`"15/7"`）。
 
 ### `PriceType` 枚舉
 
@@ -662,55 +677,39 @@ console.log(priceTypeToString(PriceType.MONEY_LINE)); // "Money Line"
 
 ## `toPrice` 使用範例
 
-以下範例展示了如何使用 `toPrice` 函數將一個小數賠率 "1.01" 轉換為所有支援的賠率格式。此範例參考了 `tests/price.test.ts` 中的測試邏輯。
-
 ```typescript
-import { PriceType, toPrice } from "ninesport-js-utils/price"; // 根據您的專案結構調整路徑
+import Decimal from "decimal.js";
+import { PriceType, toPrice } from "ninesport-js-utils/price";
 
-const decimalOddsString = "1.01";
+// 範例 1：預設格式化（固定 2 位小數、無條件捨去、連分數最簡約分）
+toPrice("1.50", PriceType.DECIMAL);     // "1.50"
+toPrice("1.50", PriceType.HK);          // "0.50"
+toPrice("1.50", PriceType.MALAY);       // "0.50"
+toPrice("1.50", PriceType.INDO);        // "-2.00"
+toPrice("1.50", PriceType.FRACTIONAL);  // "1/2"
+toPrice("1.50", PriceType.MONEY_LINE);  // "-200"
 
-console.log(`原始小數賠率: ${decimalOddsString}\n`);
+// 範例 2：無窮小數與計算值（例如 3.142857...）
+const ratio = "3.1428571428571428571";
+toPrice(ratio, PriceType.DECIMAL);      // "3.14"
+toPrice(ratio, PriceType.HK);           // "2.14"
+toPrice(ratio, PriceType.MALAY);        // "-0.46"
+toPrice(ratio, PriceType.INDO);         // "2.14"
+toPrice(ratio, PriceType.FRACTIONAL);   // "15/7"
+toPrice(ratio, PriceType.MONEY_LINE);   // "+214"
 
-// 轉換為歐洲盤 (Decimal)
-const decimalPrice = toPrice(decimalOddsString, PriceType.DECIMAL);
-console.log(`歐洲盤 (Decimal): ${decimalPrice}`); // 預期輸出: "1.01"
+// 範例 3：已結算注單邊界值（ratio <= 1 預設 fallback 為歐洲盤 Decimal）
+toPrice("1", PriceType.MONEY_LINE);     // "1.00"
+toPrice("0.5", PriceType.INDO);         // "0.50"
+toPrice("0", PriceType.MALAY);          // "0.00"
+toPrice("1", PriceType.MONEY_LINE, { nonPositiveOddsStrategy: "placeholder" }); // "-"
 
-// 轉換為香港盤 (HK)
-const hkPrice = toPrice(decimalOddsString, PriceType.HK);
-console.log(`香港盤 (HK): ${hkPrice}`); // 預期輸出: "0.01"
-
-// 轉換為馬來盤 (Malay)
-const malayPrice = toPrice(decimalOddsString, PriceType.MALAY);
-console.log(`馬來盤 (Malay): ${malayPrice}`); // 預期輸出: "0.01"
-
-// 轉換為印尼盤 (Indo)
-const indoPrice = toPrice(decimalOddsString, PriceType.INDO);
-console.log(`印尼盤 (Indo): ${indoPrice}`); // 預期輸出: "-100"
-
-// 轉換為英式盤/分數盤 (Fractional)
-const ukPrice = toPrice(decimalOddsString, PriceType.FRACTIONAL);
-console.log(`英式盤 (Fractional): ${ukPrice}`); // 預期輸出: "1/100"
-
-// 轉換為美金盤 (Money Line)
-const usPrice = toPrice(decimalOddsString, PriceType.MONEY_LINE);
-console.log(`美金盤 (Money Line): ${usPrice}`); // 預期輸出: "-10000"
-
-console.log("\n--- 另一個範例：賠率為 2.5 ---");
-const anotherDecimalOdds = "2.5";
-
-const decimal_ex2 = toPrice(anotherDecimalOdds, PriceType.DECIMAL);     // "2.5"
-const hk_ex2 = toPrice(anotherDecimalOdds, PriceType.HK);                 // "1.5"
-const malay_ex2 = toPrice(anotherDecimalOdds, PriceType.MALAY);           // "-0.66666666666666666667" (近似值，實際輸出取決於 decimal.js 的精度)
-const indo_ex2 = toPrice(anotherDecimalOdds, PriceType.INDO);             // "1.5"
-const uk_ex2 = toPrice(anotherDecimalOdds, PriceType.FRACTIONAL);         // "150/100"
-const us_ex2 = toPrice(anotherDecimalOdds, PriceType.MONEY_LINE);         // "+150"
-
-console.log(`歐洲盤: ${decimal_ex2}, 香港盤: ${hk_ex2}, 馬來盤: ${malay_ex2}, 印尼盤: ${indo_ex2}, 英式盤: ${uk_ex2}, 美金盤: ${us_ex2}`);
+// 範例 4：自訂進階選項（例如最多 6 位不補尾零，或改用四捨五入）
+toPrice("1.500001", PriceType.DECIMAL, { maxDecimalPlaces: 6, minDecimalPlaces: 0 }); // "1.500001"
+toPrice("2.15", PriceType.MALAY, { roundingMode: Decimal.ROUND_HALF_UP });            // "-0.87"
 ```
 
 ## `toPrice` 錯誤處理
 
-*   如果提供的 `valueString` 無法被解析為有效的數字 (例如傳入 "abc" 或空字串)，`toPrice` 函數會在控制台輸出一條錯誤訊息，並返回字串 `"Invalid Input"`。
-*   在某些特定轉換中（例如 `PriceType.MONEY_LINE` 或 `PriceType.MALAY`），如果計算過程中出現除以零的情況（例如，當輸入的小數賠率為 "1.0" 時），函數會返回字串 `"NaN"`。
-
-建議在使用此函數時，檢查返回結果是否為 `"Invalid Input"` 或 `"NaN"`，並根據應用程式的需求進行相應的處理。
+*   如果提供的 `valueString` 無法被解析為有效或有限的數字（例如 `"abc"`、`""`、`"NaN"`、`"Infinity"`），`toPrice` 函數會在控制台輸出錯誤訊息，並回傳 `options.placeholder`（預設為 `"-"`）。
+*   當 `ratio <= 1`（例如退款 `1`、半輸 `0.5`、全輸 `0`）時，預設會安全 fallback 為格式化後的歐洲盤 Decimal，不再出現 `"NaN"` 或正負語意反轉的異常數值。
